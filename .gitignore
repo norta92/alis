@@ -8,3 +8,5 @@ site/resources/_gen/
 *.iso
 cloud-init/alis.key
 cloud-init/iso/
+
+/alis-i7-10700-*.conf

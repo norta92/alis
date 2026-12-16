@@ -1,5 +1,9 @@
 # alis
 
+## Asistente interactivo en español
+
+Desde la raíz de esta versión completa del repositorio, ejecutá `bash alis.sh --preview` para revisar el perfil del i7-10700 sin instalar. Para instalar desde la ISO de Arch usá `bash alis.sh --interactive`. **El particionado automático borra el disco seleccionado.** Consultá la [guía de opciones y verificación](configs/i7-10700.md). El modo clásico sigue disponible con `bash alis.sh`.
+
 ![Arch Linux](https://raw.githubusercontent.com/picodotdev/alis/main/images/archlinux-badge.svg)
 ![Bash](https://raw.githubusercontent.com/picodotdev/alis/main/images/sh-bash-badge.svg)
 ![Shellcheck](https://github.com/picodotdev/alis/actions/workflows/shellcheck.yml/badge.svg)

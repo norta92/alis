@@ -71,6 +71,7 @@ function sanitize_variables() {
     DISPLAY_DRIVER_HARDWARE_VIDEO_ACCELERATION_INTEL=$(sanitize_variable "$DISPLAY_DRIVER_HARDWARE_VIDEO_ACCELERATION_INTEL")
     SYSTEMD_HOMED_STORAGE=$(sanitize_variable "$SYSTEMD_HOMED_STORAGE")
     SYSTEMD_HOMED_STORAGE_LUKS_TYPE=$(sanitize_variable "$SYSTEMD_HOMED_STORAGE_LUKS_TYPE")
+    PLYMOUTH_THEME=$(sanitize_variable "$PLYMOUTH_THEME")
     BOOTLOADER=$(sanitize_variable "$BOOTLOADER")
     CUSTOM_SHELL=$(sanitize_variable "$CUSTOM_SHELL")
     DESKTOP_ENVIRONMENT=$(sanitize_variable "$DESKTOP_ENVIRONMENT")
@@ -170,6 +171,11 @@ function check_variables() {
     check_variables_boolean "REFLECTOR" "$REFLECTOR"
     check_variables_value "PACMAN_MIRROR" "$PACMAN_MIRROR"
     check_variables_boolean "PACMAN_PARALLEL_DOWNLOADS" "$PACMAN_PARALLEL_DOWNLOADS"
+    SYSTEMD_BOOT_KERNEL="${SYSTEMD_BOOT_KERNEL:-linux}"
+    if [[ "$SYSTEMD_BOOT_KERNEL" != linux && ( "$SYSTEMD_BOOT_KERNEL" == *-headers || "$SYSTEMD_BOOT_KERNEL" == *" "* || " $KERNELS " != *" $SYSTEMD_BOOT_KERNEL "* ) ]]; then
+        echo "SYSTEMD_BOOT_KERNEL must be linux or an enabled kernel in KERNELS."
+        exit 1
+    fi
     check_variables_list "KERNELS" "$KERNELS" "linux-lts linux-lts-headers linux-hardened linux-hardened-headers linux-zen linux-zen-headers" "false" "false"
     check_variables_list "KERNELS_COMPRESSION" "$KERNELS_COMPRESSION" "auto gzip bzip2 lzma xz lzop lz4 zstd" "true" "true"
     check_variables_list "AUR_PACKAGE" "$AUR_PACKAGE" "paru-bin yay-bin paru yay aurman" "true" "true"
@@ -385,6 +391,10 @@ function prepare_partition() {
 function ask_passwords() {
     if [ "$LUKS_PASSWORD" == "ask" ]; then
         ask_password "LUKS" "LUKS_PASSWORD"
+        if [[ $I7_MODE == true && -z $LUKS_PASSWORD ]]; then
+            echo "Clave LUKS vacía. Instalación cancelada antes de particionar."
+            exit 1
+        fi
     fi
 
     if [ -n "$WIFI_INTERFACE" ] && [ "$WIFI_KEY" == "ask" ]; then
@@ -428,6 +438,7 @@ function ask_passwords() {
 function partition() {
     print_step "partition()"
 
+    if [[ $I7_MODE == true ]]; then i7_verify_disk; fi
     partprobe -s "$DEVICE"
 
     # setup
@@ -629,7 +640,14 @@ function install() {
         local PACKAGES+=("reiserfsprogs")
     fi
 
+    if [[ $I7_TOOLS == s ]]; then
+        PACKAGES+=(git cmake ninja ccache)
+    fi
     pacstrap "${MNT_DIR}" base base-devel linux linux-firmware "${PACKAGES[@]}"
+
+    if [[ $I7_TOOLS == s ]]; then
+        command install -Dm755 configs/i7-workload.sh "${MNT_DIR}/usr/local/bin/i7-workload"
+    fi
 
     if [ "$PACMAN_PARALLEL_DOWNLOADS" == "true" ]; then
         sed -i 's/#ParallelDownloads/ParallelDownloads/' "${MNT_DIR}"/etc/pacman.conf
@@ -1450,7 +1468,7 @@ EOT
         cat <<EOT > "${MNT_DIR}${ESP_DIRECTORY}/loader/loader.conf"
 # alis
 timeout 5
-default archlinux.conf
+default arch-$SYSTEMD_BOOT_KERNEL.conf
 editor 0
 EOT
 
@@ -1508,11 +1526,11 @@ EOT
 function bootloader_systemd_entry() {
     local KERNEL="$1"
 
-    cat <<EOT >> "${MNT_DIR}${ESP_DIRECTORY}/loader/entries/arch-$KERNEL.conf"
+    cat <<EOT > "${MNT_DIR}${ESP_DIRECTORY}/loader/entries/arch-$KERNEL.conf"
 title Arch Linux ($KERNEL)
-efi /vmlinuz-linux
+linux /vmlinuz-$KERNEL
 initrd /initramfs-$KERNEL.img
-options initrd=initramfs-$KERNEL.img $CMDLINE_LINUX_ROOT rw $CMDLINE_LINUX
+options $CMDLINE_LINUX_ROOT rw $CMDLINE_LINUX
 EOT
 }
 
@@ -1625,7 +1643,8 @@ function desktop_environment_i3_wm() {
 }
 
 function desktop_environment_i3_gaps() {
-    pacman_install "i3-gaps i3blocks i3lock i3status dmenu rxvt-unicode xorg-server"
+    # Gaps have been part of upstream i3 since 4.22.
+    desktop_environment_i3_wm
 }
 
 function desktop_environment_deepin() {
@@ -1807,7 +1826,7 @@ function copy_logs() {
 
     if [ -f "$ALIS_CONF_FILE" ]; then
         local SOURCE_FILE="$ALIS_CONF_FILE"
-        local FILE="${MNT_DIR}/var/log/alis/$ALIS_CONF_FILE"
+        local FILE="${MNT_DIR}/var/log/alis/alis.conf"
 
         mkdir -p "${MNT_DIR}"/var/log/alis
         cp "$SOURCE_FILE" "$FILE"
@@ -1863,19 +1882,27 @@ function copy_logs() {
 
 function main() {
     local START_TIMESTAMP=$(date -u +"%F %T")
+    local I7_MODE=false I7_TOOLS=n
     init_config
 
-    while getopts "w" arg; do
-        case $arg in
-            w)
-                WARNING_CONFIRM="false"
-                ;;
-            *) ;;
-        esac
-    done
+    case "$#:${1:-}" in
+        1:--interactive|1:-i|1:--preview)
+            I7_MODE=true
+            # shellcheck disable=SC1091
+            source configs/i7-interactive.sh
+            i7_setup
+            i7_review "$1"
+            ;;
+        0:|1:-w)
+            if [[ ${1:-} == -w ]]; then WARNING_CONFIRM=false; fi
+            execute_step "sanitize_variables"
+            execute_step "check_variables"
+            ;;
+        *)
+            echo "Uso: bash alis.sh [--interactive | --preview | -w]" >&2
+            exit 2 ;;
+    esac
 
-    execute_step "sanitize_variables"
-    execute_step "check_variables"
     execute_step "warning"
     execute_step "init"
     execute_step "facts"
